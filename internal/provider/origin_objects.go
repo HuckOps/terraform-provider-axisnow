@@ -381,11 +381,11 @@ func (m *originObjectModel) toRequest() originObjectRequest {
 	}
 
 	for _, server := range m.PrimaryCluster {
-		request.PrimaryCluster = append(request.PrimaryCluster, originServer{IP: server.IP, Weight: server.Weight})
+		request.PrimaryCluster = append(request.PrimaryCluster, originServer(server))
 	}
 
 	for _, server := range m.BackupCluster {
-		request.BackupCluster = append(request.BackupCluster, originServer{IP: server.IP, Weight: server.Weight})
+		request.BackupCluster = append(request.BackupCluster, originServer(server))
 	}
 
 	if !m.Description.IsNull() {
@@ -516,7 +516,7 @@ func serversFromEntity(servers []originServer) []originServerModel {
 	models := make([]originServerModel, 0, len(servers))
 
 	for _, server := range servers {
-		models = append(models, originServerModel{IP: server.IP, Weight: server.Weight})
+		models = append(models, originServerModel(server))
 	}
 
 	return models

@@ -343,7 +343,7 @@ func (r *subscriptionResource) Create(ctx context.Context, req resource.CreateRe
 		}
 	}
 
-	resp.Diagnostics.Append(plan.applyEntity(ctx, entity)...)
+	resp.Diagnostics.Append(plan.applyEntity(entity)...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -374,7 +374,7 @@ func (r *subscriptionResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 
-	resp.Diagnostics.Append(state.applyEntity(ctx, entity)...)
+	resp.Diagnostics.Append(state.applyEntity(entity)...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -423,7 +423,7 @@ func (r *subscriptionResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	resp.Diagnostics.Append(plan.applyEntity(ctx, entity)...)
+	resp.Diagnostics.Append(plan.applyEntity(entity)...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -449,7 +449,7 @@ func (r *subscriptionResource) ImportState(ctx context.Context, req resource.Imp
 }
 
 // applyEntity copies the API entity into the resource model.
-func (m *subscriptionResourceModel) applyEntity(ctx context.Context, entity *subscriptionEntity) diag.Diagnostics {
+func (m *subscriptionResourceModel) applyEntity(entity *subscriptionEntity) diag.Diagnostics {
 	m.UUID = types.StringValue(entity.UUID)
 	m.ShareCode = types.StringValue(entity.ShareCode)
 	m.Status = types.StringValue(entity.Status)
@@ -473,7 +473,7 @@ func (m *subscriptionResourceModel) applyEntity(ctx context.Context, entity *sub
 	m.CreatedAt = stringOrNull(entity.CreatedAt)
 	m.UpdatedAt = stringOrNull(entity.UpdatedAt)
 
-	domains, diags := domainsList(ctx, entity.SubscriptionDomains)
+	domains, diags := domainsList(entity.SubscriptionDomains)
 	m.SubscriptionDomains = domains
 
 	return diags
@@ -498,7 +498,7 @@ func int64OrNull(value *int64) types.Int64 {
 }
 
 // domainsList converts the API domain list into a list value.
-func domainsList(ctx context.Context, domains []subscriptionDomain) (types.List, diag.Diagnostics) {
+func domainsList(domains []subscriptionDomain) (types.List, diag.Diagnostics) {
 	if len(domains) == 0 {
 		return types.ListNull(domainObjectType), nil
 	}

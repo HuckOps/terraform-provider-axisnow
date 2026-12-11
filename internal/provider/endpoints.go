@@ -45,12 +45,6 @@ type endpointClientAddressModel struct {
 	VerificationUUIDs types.List `tfsdk:"address_domain_verification_uuids"`
 }
 
-// endpointListenModel describes the edge listen ports of an HTTP endpoint.
-type endpointListenModel struct {
-	HTTPPorts  []string `tfsdk:"http_ports"`
-	HTTPSPorts []string `tfsdk:"https_ports"`
-}
-
 // endpointOriginModel describes an upstream target. TCP endpoints only use
 // ObjectUUID and Port.
 type endpointOriginModel struct {

@@ -852,12 +852,6 @@ type endpointCreateRequest struct {
 	ExternalRef *string      `json:"external_ref,omitempty"`
 }
 
-// endpointPatchRequest is the body for PATCH /endpoints/entities/{uuid},
-// which toggles the endpoint status.
-type endpointPatchRequest struct {
-	Disable bool `json:"disable"`
-}
-
 // endpointFilterCondition is a single filter condition of the endpoints
 // filter request.
 type endpointFilterCondition struct {
@@ -946,23 +940,6 @@ func (c *apiClient) updateEndpoint(ctx context.Context, uuid string, request end
 
 	if err := json.Unmarshal(envelope.Result, &result); err != nil {
 		return nil, fmt.Errorf("parsing update endpoint result: %w", err)
-	}
-
-	return &result, nil
-}
-
-// patchEndpointStatus toggles the enabled status of an endpoint.
-func (c *apiClient) patchEndpointStatus(ctx context.Context, uuid string, disable bool) (*endpointEntity, error) {
-	envelope, err := c.do(ctx, http.MethodPatch, "/endpoints/entities/"+uuid, endpointPatchRequest{Disable: disable})
-
-	if err != nil {
-		return nil, err
-	}
-
-	var result endpointEntity
-
-	if err := json.Unmarshal(envelope.Result, &result); err != nil {
-		return nil, fmt.Errorf("parsing patch endpoint result: %w", err)
 	}
 
 	return &result, nil
