@@ -5,7 +5,7 @@ package provider
 
 import (
 	"context"
-	"net/http"
+	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -17,43 +17,54 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// Ensure ScaffoldingProvider satisfies various provider interfaces.
-var _ provider.Provider = &ScaffoldingProvider{}
-var _ provider.ProviderWithFunctions = &ScaffoldingProvider{}
-var _ provider.ProviderWithEphemeralResources = &ScaffoldingProvider{}
-var _ provider.ProviderWithActions = &ScaffoldingProvider{}
+// Ensure AxisNowProvider satisfies various provider interfaces.
+var _ provider.Provider = &axisnowProvider{}
+var _ provider.ProviderWithFunctions = &axisnowProvider{}
+var _ provider.ProviderWithEphemeralResources = &axisnowProvider{}
+var _ provider.ProviderWithActions = &axisnowProvider{}
 
-// ScaffoldingProvider defines the provider implementation.
-type ScaffoldingProvider struct {
+// axisnowProvider defines the provider implementation.
+type axisnowProvider struct {
 	// version is set to the provider version on release, "dev" when the
 	// provider is built and ran locally, and "test" when running acceptance
 	// testing.
 	version string
 }
 
-// ScaffoldingProviderModel describes the provider data model.
-type ScaffoldingProviderModel struct {
-	Endpoint types.String `tfsdk:"endpoint"`
+// axisnowProviderModel describes the provider data model.
+type axisnowProviderModel struct {
+	APIToken   types.String `tfsdk:"api_token"`
+	APIBaseURL types.String `tfsdk:"api_base_url"`
 }
 
-func (p *ScaffoldingProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
-	resp.TypeName = "scaffolding"
+// Metadata returns the provider type name and version.
+func (p *axisnowProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
+	resp.TypeName = "axisnow"
 	resp.Version = p.version
 }
 
-func (p *ScaffoldingProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
+// Schema defines the provider schema.
+func (p *axisnowProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		MarkdownDescription: "Terraform provider for AxisNow tenant resources, using the AxisNow client API.",
 		Attributes: map[string]schema.Attribute{
-			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "Example provider attribute",
+			"api_token": schema.StringAttribute{
+				MarkdownDescription: "Bearer token used to authenticate against the AxisNow client API. May also be set through the AXISNOW_API_TOKEN environment variable.",
+				Optional:            true,
+				Sensitive:           true,
+			},
+			"api_base_url": schema.StringAttribute{
+				MarkdownDescription: "Base URL of the AxisNow client API. Defaults to `https://api.axisnow.io/client/v1`.",
 				Optional:            true,
 			},
 		},
 	}
 }
 
-func (p *ScaffoldingProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-	var data ScaffoldingProviderModel
+// Configure builds the API client and injects it into resources and data
+// sources.
+func (p *axisnowProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+	var data axisnowProviderModel
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 
@@ -61,48 +72,74 @@ func (p *ScaffoldingProvider) Configure(ctx context.Context, req provider.Config
 		return
 	}
 
-	// Configuration values are now available.
-	// if data.Endpoint.IsNull() { /* ... */ }
+	token := ""
 
-	// Example client configuration for data sources and resources
-	client := http.DefaultClient
+	if !data.APIToken.IsNull() {
+		token = data.APIToken.ValueString()
+	}
+
+	if token == "" {
+		token = os.Getenv("AXISNOW_API_TOKEN")
+	}
+
+	if token == "" {
+		resp.Diagnostics.AddError(
+			"Missing AxisNow API token",
+			"Set the api_token provider attribute or the AXISNOW_API_TOKEN environment variable.",
+		)
+
+		return
+	}
+
+	baseURL := defaultAPIBaseURL
+
+	if !data.APIBaseURL.IsNull() {
+		baseURL = data.APIBaseURL.ValueString()
+	}
+
+	client := newAPIClient(baseURL, token)
 	resp.DataSourceData = client
 	resp.ResourceData = client
 }
 
-func (p *ScaffoldingProvider) Resources(ctx context.Context) []func() resource.Resource {
+// Resources returns the resources implemented by this provider.
+func (p *axisnowProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		NewExampleResource,
+		NewSubscriptionResource,
+		NewOriginObjectResource,
+		NewCertificateResource,
+		NewEndpointResource,
 	}
 }
 
-func (p *ScaffoldingProvider) EphemeralResources(ctx context.Context) []func() ephemeral.EphemeralResource {
-	return []func() ephemeral.EphemeralResource{
-		NewExampleEphemeralResource,
-	}
+// EphemeralResources returns the ephemeral resources implemented by this provider.
+func (p *axisnowProvider) EphemeralResources(ctx context.Context) []func() ephemeral.EphemeralResource {
+	return []func() ephemeral.EphemeralResource{}
 }
 
-func (p *ScaffoldingProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
+// DataSources returns the data sources implemented by this provider.
+func (p *axisnowProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		NewExampleDataSource,
+		NewOriginObjectsDataSource,
+		NewCertificatesDataSource,
+		NewEndpointsDataSource,
 	}
 }
 
-func (p *ScaffoldingProvider) Functions(ctx context.Context) []func() function.Function {
-	return []func() function.Function{
-		NewExampleFunction,
-	}
+// Functions returns the provider-defined functions.
+func (p *axisnowProvider) Functions(ctx context.Context) []func() function.Function {
+	return []func() function.Function{}
 }
 
-func (p *ScaffoldingProvider) Actions(ctx context.Context) []func() action.Action {
-	return []func() action.Action{
-		NewExampleAction,
-	}
+// Actions returns the provider-defined actions.
+func (p *axisnowProvider) Actions(ctx context.Context) []func() action.Action {
+	return []func() action.Action{}
 }
 
+// New returns a function that builds a new provider instance.
 func New(version string) func() provider.Provider {
 	return func() provider.Provider {
-		return &ScaffoldingProvider{
+		return &axisnowProvider{
 			version: version,
 		}
 	}

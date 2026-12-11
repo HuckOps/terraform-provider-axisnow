@@ -1,64 +1,94 @@
-# Terraform Provider Scaffolding (Terraform Plugin Framework)
+# AxisNow Terraform Provider
 
-_This template repository is built on the [Terraform Plugin Framework](https://github.com/hashicorp/terraform-plugin-framework). The template repository built on the [Terraform Plugin SDK](https://github.com/hashicorp/terraform-plugin-sdk) can be found at [terraform-provider-scaffolding](https://github.com/hashicorp/terraform-provider-scaffolding). See [Which SDK Should I Use?](https://developer.hashicorp.com/terraform/plugin/framework-benefits) in the Terraform documentation for additional information._
-
-This repository is a *template* for a [Terraform](https://www.terraform.io) provider. It is intended as a starting point for creating Terraform providers, containing:
-
-- A resource and a data source (`internal/provider/`),
-- Examples (`examples/`) and generated documentation (`docs/`),
-- Miscellaneous meta files.
-
-These files contain boilerplate code that you will need to edit to create your own Terraform provider. Tutorials for creating Terraform providers can be found on the [HashiCorp Developer](https://developer.hashicorp.com/terraform/tutorials/providers-plugin-framework) platform. _Terraform Plugin Framework specific guides are titled accordingly._
-
-Please see the [GitHub template repository documentation](https://help.github.com/en/github/creating-cloning-and-archiving-repositories/creating-a-repository-from-a-template) for how to create a new repository from this template on GitHub.
-
-Once you've written your provider, you'll want to [publish it on the Terraform Registry](https://developer.hashicorp.com/terraform/registry/providers/publishing) so that others can use it.
+The AxisNow provider lets you manage [AxisNow](https://www.axisnow.io) tenant
+resources with [Terraform](https://www.terraform.io): subscriptions, origin
+objects, certificates and endpoints, using the AxisNow client API.
 
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0
-- [Go](https://golang.org/doc/install) >= 1.24
+- An AxisNow API token (from the AxisNow console)
 
-## Building the Provider
+## Using the provider
 
-1. Clone the repository
-1. Enter the repository directory
-1. Build the provider using the Go `install` command:
+```terraform
+terraform {
+  required_providers {
+    axisnow = {
+      source  = "HuckOps/axisnow"
+    }
+  }
+}
 
-```shell
-go install
+provider "axisnow" {
+  # api_token can also be provided via the AXISNOW_API_TOKEN environment variable
+  api_token = var.axisnow_api_token
+}
 ```
 
-## Adding Dependencies
+## Example: origin, certificate and endpoint
 
-This provider uses [Go modules](https://github.com/golang/go/wiki/Modules).
-Please see the Go documentation for the most up to date information about using Go modules.
+```terraform
+resource "axisnow_origin_object" "example" {
+  name      = "example-origin"
+  algorithm = "weight_round_robin"
 
-To add a new dependency `github.com/author/dependency` to your Terraform provider:
+  primary_cluster = [
+    {
+      ip     = "10.0.0.1"
+      weight = 100
+    },
+  ]
+}
 
-```shell
-go get github.com/author/dependency
-go mod tidy
+resource "axisnow_certificate" "example" {
+  name        = "example-cert"
+  certificate = file("${path.module}/cert.pem")
+  private_key = file("${path.module}/cert-key.pem")
+}
+
+# Apply for a certificate instead of uploading one:
+# the required CNAME record is exposed through dcv_delegation.
+resource "axisnow_certificate" "example_application" {
+  domain = "example.com"
+}
+
+resource "axisnow_endpoint" "example" {
+  name = "example-endpoint"
+  type = "http"
+
+  conf = {
+    client_address = {
+      address = ["www.example.com"]
+    }
+    origin = {
+      object_uuid = axisnow_origin_object.example.uuid
+      protocol    = "http"
+      port        = 8080
+    }
+  }
+}
 ```
 
-Then commit the changes to `go.mod` and `go.sum`.
+See the [documentation index](docs/index.md) and the resource guides under
+`docs/resources` for the full schema of each resource.
 
-## Using the Provider
-
-Fill this in for each provider
-
-## Developing the Provider
-
-If you wish to work on the provider, you'll first need [Go](http://www.golang.org) installed on your machine (see [Requirements](#requirements) above).
-
-To compile the provider, run `go install`. This will build the provider and put the provider binary in the `$GOPATH/bin` directory.
-
-To generate or update documentation, run `make generate`.
-
-In order to run the full suite of Acceptance tests, run `make testacc`.
-
-*Note:* Acceptance tests create real resources, and often cost money to run.
+## Developing
 
 ```shell
-make testacc
+make build   # builds terraform-provider-axisnow into the repository root
+make test    # runs the unit tests
 ```
+
+The `test/` directory holds a local development environment used against a
+live AxisNow tenant; it is not part of the release.
+
+## Releasing
+
+Push a `v*` tag; [goreleaser](https://goreleaser.com) builds the binaries
+through the `release.yml` workflow, which is what the Terraform Registry
+serves.
+
+## License
+
+[MPL-2.0](LICENSE)
