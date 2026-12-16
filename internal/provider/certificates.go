@@ -6,9 +6,10 @@ package provider
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -166,8 +167,10 @@ func (r *certificateResource) Schema(ctx context.Context, req resource.SchemaReq
 			},
 			"certificate": schema.StringAttribute{
 				MarkdownDescription: "PEM content of the certificate, including intermediate certificates. Required " +
-					"for an upload and forbidden for an application.",
+					"for an upload and forbidden for an application, where the platform fills it in once the " +
+					"certificate is issued.",
 				Optional: true,
+				Computed: true,
 			},
 			"private_key": schema.StringAttribute{
 				MarkdownDescription: "PEM content of the private key. Required for an upload, forbidden for an " +
@@ -323,7 +326,10 @@ func (r *certificateResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 
-	upload := !plan.Certificate.IsNull() || !plan.PrivateKey.IsNull()
+	// certificate is computed, so an application leaves it unknown in the plan
+	// rather than null and only a known value means the user set content.
+	upload := (!plan.Certificate.IsNull() && !plan.Certificate.IsUnknown()) ||
+		(!plan.PrivateKey.IsNull() && !plan.PrivateKey.IsUnknown())
 	apply := !plan.Domain.IsNull() && !plan.Domain.IsUnknown()
 
 	switch {
@@ -456,9 +462,11 @@ func (r *certificateResource) Update(ctx context.Context, req resource.UpdateReq
 		request.Name = state.Name.ValueString()
 	}
 
-	upload := !plan.Certificate.IsNull() || !plan.PrivateKey.IsNull()
+	certificateSet := !plan.Certificate.IsNull() && !plan.Certificate.IsUnknown()
+	privateKeySet := !plan.PrivateKey.IsNull() && !plan.PrivateKey.IsUnknown()
 
-	if upload && (!plan.Certificate.Equal(state.Certificate) || !plan.PrivateKey.Equal(state.PrivateKey)) {
+	if certificateSet && privateKeySet &&
+		(!plan.Certificate.Equal(state.Certificate) || !plan.PrivateKey.Equal(state.PrivateKey)) {
 		request.Certificate = plan.Certificate.ValueStringPointer()
 		request.PrivateKey = plan.PrivateKey.ValueStringPointer()
 	}
@@ -505,9 +513,40 @@ func (r *certificateResource) Delete(ctx context.Context, req resource.DeleteReq
 	}
 }
 
-// ImportState imports a certificate by its uuid.
+// ImportState imports a certificate by its uuid. The API never echoes the
+// request domain back, so an application certificate's domain is restored
+// from the server-derived name, which joins the requested domains with a
+// comma and a space. Keep the configuration domains in the same order to
+// avoid a replacement plan after the import.
 func (r *certificateResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("uuid"), req, resp)
+	var state certificateModel
+
+	state.UUID = types.StringValue(req.ID)
+
+	entity, err := r.client.getCertificate(ctx, req.ID)
+
+	if err != nil {
+		resp.Diagnostics.AddError("Error importing certificate", err.Error())
+
+		return
+	}
+
+	if entity == nil {
+		resp.Diagnostics.AddError(
+			"Certificate not found",
+			"No certificate with uuid "+req.ID+" exists.",
+		)
+
+		return
+	}
+
+	state.applyEntity(ctx, entity)
+
+	if entity.Type == "application" && entity.Name != "" {
+		state.Domain = types.StringValue(strings.ReplaceAll(entity.Name, ", ", ","))
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 // applyEntity copies the API entity into the model. The private key never
@@ -516,7 +555,13 @@ func (r *certificateResource) ImportState(ctx context.Context, req resource.Impo
 func (m *certificateModel) applyEntity(ctx context.Context, entity *certificateEntity) {
 	m.UUID = types.StringValue(entity.UUID)
 	m.Name = stringOrNull(entity.Name)
-	m.Certificate = stringOrNull(entity.Certificate)
+
+	// An upload keeps the content the user configured; only an application has
+	// the platform fill the certificate in once it is issued, and an import has
+	// no configured value to keep.
+	if entity.Type == "application" || m.Certificate.IsNull() || m.Certificate.IsUnknown() {
+		m.Certificate = stringOrNull(entity.Certificate)
+	}
 	m.Type = types.StringValue(entity.Type)
 	m.OrderType = stringOrNull(entity.OrderType)
 	m.OrderStatus = stringOrNull(entity.OrderStatus)
@@ -528,8 +573,14 @@ func (m *certificateModel) applyEntity(ctx context.Context, entity *certificateE
 	m.ExternalRef = ownershipOrNull(entity.ExternalRef, m.ExternalRef)
 
 	if len(entity.SubjectNames) > 0 {
-		subjectNames, diags := types.ListValueFrom(ctx, types.StringType, entity.SubjectNames)
-		m.SubjectNames = subjectNames
+		// The API does not guarantee SAN ordering between reads; sorting keeps
+		// the state stable so refreshes do not report a spurious update.
+		subjectNames := make([]string, len(entity.SubjectNames))
+		copy(subjectNames, entity.SubjectNames)
+		sort.Strings(subjectNames)
+
+		list, diags := types.ListValueFrom(ctx, types.StringType, subjectNames)
+		m.SubjectNames = list
 
 		if diags.HasError() {
 			m.SubjectNames = types.ListNull(types.StringType)

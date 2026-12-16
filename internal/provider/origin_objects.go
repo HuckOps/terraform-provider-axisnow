@@ -279,6 +279,7 @@ func (r *originObjectResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	plan.applyEntity(entity)
+	plan.preservePlanned(&plan)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -308,7 +309,10 @@ func (r *originObjectResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 
+	previous := state
+
 	state.applyEntity(entity)
+	state.preserveConfigured(&previous)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -347,6 +351,7 @@ func (r *originObjectResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 
 	plan.applyEntity(entity)
+	plan.preservePlanned(&state)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -520,6 +525,180 @@ func serversFromEntity(servers []originServer) []originServerModel {
 	}
 
 	return models
+}
+
+// preserveConfigured restores values the API failed to echo back on read, so
+// that a server dropping or reordering optional fields does not surface as a
+// permanent in-place update on every plan. Lists are put back into the
+// configured order, with servers added outside of Terraform appended at the
+// end. Values the API genuinely changed keep the API values.
+func (m *originObjectModel) preserveConfigured(previous *originObjectModel) {
+	if m.Description.IsNull() && !previous.Description.IsNull() {
+		m.Description = previous.Description
+	}
+
+	if m.DNSResolverMode.IsNull() && !previous.DNSResolverMode.IsNull() {
+		m.DNSResolverMode = previous.DNSResolverMode
+	}
+
+	if !previous.DNSResolverMode.IsNull() && previous.DNSResolverMode.ValueString() == "customized" {
+		m.DNSResolverServers = reorderStrings(m.DNSResolverServers, previous.DNSResolverServers)
+	}
+
+	m.PrimaryCluster = reorderServers(m.PrimaryCluster, previous.PrimaryCluster)
+	m.BackupCluster = reorderServers(m.BackupCluster, previous.BackupCluster)
+
+	if m.HealthCheck == nil && previous.HealthCheck != nil {
+		m.HealthCheck = previous.HealthCheck
+	} else if m.HealthCheck != nil && previous.HealthCheck != nil {
+		m.HealthCheck.preserveConfigured(previous.HealthCheck)
+	}
+}
+
+// preservePlanned keeps the values the user configured in the plan, which the
+// create or update response may not echo back, so the new state stays
+// consistent with the plan. Attributes the user removed keep the values
+// returned by the API.
+func (m *originObjectModel) preservePlanned(planned *originObjectModel) {
+	if !planned.Description.IsNull() {
+		m.Description = planned.Description
+	}
+
+	if !planned.DNSResolverMode.IsNull() {
+		m.DNSResolverMode = planned.DNSResolverMode
+	}
+
+	if len(planned.DNSResolverServers) > 0 {
+		m.DNSResolverServers = planned.DNSResolverServers
+	}
+
+	if len(planned.PrimaryCluster) > 0 {
+		m.PrimaryCluster = planned.PrimaryCluster
+	}
+
+	if len(planned.BackupCluster) > 0 {
+		m.BackupCluster = planned.BackupCluster
+	}
+
+	if planned.HealthCheck != nil {
+		m.HealthCheck = planned.HealthCheck
+	}
+}
+
+// preserveConfigured restores health check fields the API did not echo back.
+func (m *originHealthCheckModel) preserveConfigured(previous *originHealthCheckModel) {
+	if m.DownTime.IsNull() && !previous.DownTime.IsNull() {
+		m.DownTime = previous.DownTime
+	}
+
+	switch {
+	case m.Passive == nil && previous.Passive != nil:
+		m.Passive = previous.Passive
+	case m.Passive != nil && previous.Passive != nil:
+		if m.Passive.Window.IsNull() && !previous.Passive.Window.IsNull() {
+			m.Passive.Window = previous.Passive.Window
+		}
+
+		if m.Passive.MaxFails.IsNull() && !previous.Passive.MaxFails.IsNull() {
+			m.Passive.MaxFails = previous.Passive.MaxFails
+		}
+	}
+
+	switch {
+	case m.Active == nil && previous.Active != nil:
+		m.Active = previous.Active
+	case m.Active != nil && previous.Active != nil:
+		if m.Active.Timeout.IsNull() && !previous.Active.Timeout.IsNull() {
+			m.Active.Timeout = previous.Active.Timeout
+		}
+
+		if m.Active.Interval.IsNull() && !previous.Active.Interval.IsNull() {
+			m.Active.Interval = previous.Active.Interval
+		}
+
+		if m.Active.Fall.IsNull() && !previous.Active.Fall.IsNull() {
+			m.Active.Fall = previous.Active.Fall
+		}
+
+		if m.Active.Rise.IsNull() && !previous.Active.Rise.IsNull() {
+			m.Active.Rise = previous.Active.Rise
+		}
+	}
+}
+
+// reorderServers puts servers back into the configured order so that a server
+// list reordered by the API does not drift on every plan. Servers already
+// known keep their configured positions; servers added outside of Terraform
+// are appended at the end. Current values win over configured ones, so weight
+// changes made outside of Terraform still show up.
+func reorderServers(current, configured []originServerModel) []originServerModel {
+	if len(current) == 0 || len(configured) == 0 {
+		return current
+	}
+
+	known := make(map[string]struct{}, len(configured))
+
+	for _, server := range configured {
+		known[server.IP] = struct{}{}
+	}
+
+	byIP := make(map[string]originServerModel, len(current))
+
+	for _, server := range current {
+		byIP[server.IP] = server
+	}
+
+	ordered := make([]originServerModel, 0, len(current))
+
+	for _, server := range configured {
+		if fresh, ok := byIP[server.IP]; ok {
+			ordered = append(ordered, fresh)
+		}
+	}
+
+	for _, server := range current {
+		if _, ok := known[server.IP]; !ok {
+			ordered = append(ordered, server)
+		}
+	}
+
+	return ordered
+}
+
+// reorderStrings puts string lists back into the configured order, appending
+// entries added outside of Terraform at the end.
+func reorderStrings(current, configured []string) []string {
+	if len(current) == 0 || len(configured) == 0 {
+		return current
+	}
+
+	known := make(map[string]struct{}, len(configured))
+
+	for _, value := range configured {
+		known[value] = struct{}{}
+	}
+
+	index := make(map[string]int, len(current))
+
+	for i, value := range current {
+		index[value] = i
+	}
+
+	ordered := make([]string, 0, len(current))
+
+	for _, value := range configured {
+		if _, ok := index[value]; ok {
+			ordered = append(ordered, value)
+		}
+	}
+
+	for _, value := range current {
+		if _, ok := known[value]; !ok {
+			ordered = append(ordered, value)
+		}
+	}
+
+	return ordered
 }
 
 // healthCheckFromEntity converts the API health check into the model. Disabled

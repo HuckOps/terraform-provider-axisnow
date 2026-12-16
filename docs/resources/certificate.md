@@ -36,7 +36,7 @@ resource "axisnow_certificate" "example_application" {
 
 ### Optional
 
-- `certificate` (String) PEM content of the certificate, including intermediate certificates. Required for an upload and forbidden for an application.
+- `certificate` (String) PEM content of the certificate, including intermediate certificates. Required for an upload and forbidden for an application, where the platform fills it in once the certificate is issued.
 - `domain` (String) Domains to apply the certificate for, multiple domains separated by commas. Required for an application and forbidden for an upload. Changing the domain replaces the certificate.
 - `external_ref` (String) UUID of the corresponding object on the managing platform, lowercase. Setting an empty string clears the value; removing the attribute keeps the current value.
 - `managed_by` (String) Identifier of the external platform that manages this certificate. Setting an empty string clears the value; removing the attribute keeps the current value.
