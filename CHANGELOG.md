@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2 (December 16, 2026)
+
+BUG FIXES:
+
+- `axisnow_origin_object`: attributes left out of the configuration stay null
+  after create, update and refresh, even when the API echoes back defaults
+  such as `dns_resolver_mode` "system". This fixes "Provider produced
+  inconsistent result after apply" for objects without an explicit DNS
+  resolver mode and removes the permanent update shown on every plan.
+
 ## 0.1.1 (December 16, 2026)
 
 BUG FIXES:

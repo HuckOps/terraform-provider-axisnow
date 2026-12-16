@@ -278,8 +278,10 @@ func (r *originObjectResource) Create(ctx context.Context, req resource.CreateRe
 		entity = readBack
 	}
 
+	planned := plan
+
 	plan.applyEntity(entity)
-	plan.preservePlanned(&plan)
+	plan.preservePlanned(&planned)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -350,8 +352,10 @@ func (r *originObjectResource) Update(ctx context.Context, req resource.UpdateRe
 		entity = readBack
 	}
 
+	planned := plan
+
 	plan.applyEntity(entity)
-	plan.preservePlanned(&state)
+	plan.preservePlanned(&planned)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -537,7 +541,13 @@ func (m *originObjectModel) preserveConfigured(previous *originObjectModel) {
 		m.Description = previous.Description
 	}
 
-	if m.DNSResolverMode.IsNull() && !previous.DNSResolverMode.IsNull() {
+	// The API echoes back its "system" default for objects where the
+	// resolver mode is unset, which would otherwise surface as a
+	// permanent in-place update on every plan. Keep null when the
+	// attribute is not configured.
+	if previous.DNSResolverMode.IsNull() {
+		m.DNSResolverMode = types.StringNull()
+	} else if m.DNSResolverMode.IsNull() {
 		m.DNSResolverMode = previous.DNSResolverMode
 	}
 
@@ -555,72 +565,90 @@ func (m *originObjectModel) preserveConfigured(previous *originObjectModel) {
 	}
 }
 
-// preservePlanned keeps the values the user configured in the plan, which the
-// create or update response may not echo back, so the new state stays
-// consistent with the plan. Attributes the user removed keep the values
-// returned by the API.
+// preservePlanned restores the planned values of every optional attribute, so
+// the new state matches the plan exactly after apply. Terraform requires an
+// optional attribute without a computed value to stay identical to the plan:
+// an attribute the user left out stays null even when the API echoes back a
+// default such as dns_resolver_mode "system". Lists are put back into the
+// planned order; a genuine API-side change surfaces on the next plan.
 func (m *originObjectModel) preservePlanned(planned *originObjectModel) {
-	if !planned.Description.IsNull() {
-		m.Description = planned.Description
-	}
+	m.Description = planned.Description
+	m.ManagedBy = planned.ManagedBy
+	m.ExternalRef = planned.ExternalRef
+	m.DNSResolverMode = planned.DNSResolverMode
 
-	if !planned.DNSResolverMode.IsNull() {
-		m.DNSResolverMode = planned.DNSResolverMode
-	}
-
-	if len(planned.DNSResolverServers) > 0 {
+	if planned.DNSResolverMode.IsNull() || planned.DNSResolverMode.ValueString() != "customized" {
 		m.DNSResolverServers = planned.DNSResolverServers
+	} else {
+		m.DNSResolverServers = reorderStrings(m.DNSResolverServers, planned.DNSResolverServers)
 	}
 
-	if len(planned.PrimaryCluster) > 0 {
-		m.PrimaryCluster = planned.PrimaryCluster
+	m.PrimaryCluster = reorderServers(m.PrimaryCluster, planned.PrimaryCluster)
+
+	if len(planned.BackupCluster) == 0 {
+		m.BackupCluster = nil
+	} else {
+		m.BackupCluster = reorderServers(m.BackupCluster, planned.BackupCluster)
 	}
 
-	if len(planned.BackupCluster) > 0 {
-		m.BackupCluster = planned.BackupCluster
-	}
-
-	if planned.HealthCheck != nil {
-		m.HealthCheck = planned.HealthCheck
-	}
+	m.HealthCheck = planned.HealthCheck
 }
 
-// preserveConfigured restores health check fields the API did not echo back.
+// preserveConfigured restores health check fields on refresh. Sub fields the
+// user left out stay null even when the API echoes back its defaults, so
+// unconfigured settings do not drift on every plan; fields the API dropped
+// keep the configured values.
 func (m *originHealthCheckModel) preserveConfigured(previous *originHealthCheckModel) {
-	if m.DownTime.IsNull() && !previous.DownTime.IsNull() {
+	if previous.DownTime.IsNull() {
+		m.DownTime = types.Int64Null()
+	} else if m.DownTime.IsNull() {
 		m.DownTime = previous.DownTime
 	}
 
-	switch {
-	case m.Passive == nil && previous.Passive != nil:
+	if previous.Passive == nil {
+		m.Passive = nil
+	} else if m.Passive == nil {
 		m.Passive = previous.Passive
-	case m.Passive != nil && previous.Passive != nil:
-		if m.Passive.Window.IsNull() && !previous.Passive.Window.IsNull() {
+	} else {
+		if previous.Passive.Window.IsNull() {
+			m.Passive.Window = types.Int64Null()
+		} else if m.Passive.Window.IsNull() {
 			m.Passive.Window = previous.Passive.Window
 		}
 
-		if m.Passive.MaxFails.IsNull() && !previous.Passive.MaxFails.IsNull() {
+		if previous.Passive.MaxFails.IsNull() {
+			m.Passive.MaxFails = types.Int64Null()
+		} else if m.Passive.MaxFails.IsNull() {
 			m.Passive.MaxFails = previous.Passive.MaxFails
 		}
 	}
 
-	switch {
-	case m.Active == nil && previous.Active != nil:
+	if previous.Active == nil {
+		m.Active = nil
+	} else if m.Active == nil {
 		m.Active = previous.Active
-	case m.Active != nil && previous.Active != nil:
-		if m.Active.Timeout.IsNull() && !previous.Active.Timeout.IsNull() {
+	} else {
+		if previous.Active.Timeout.IsNull() {
+			m.Active.Timeout = types.Int64Null()
+		} else if m.Active.Timeout.IsNull() {
 			m.Active.Timeout = previous.Active.Timeout
 		}
 
-		if m.Active.Interval.IsNull() && !previous.Active.Interval.IsNull() {
+		if previous.Active.Interval.IsNull() {
+			m.Active.Interval = types.Int64Null()
+		} else if m.Active.Interval.IsNull() {
 			m.Active.Interval = previous.Active.Interval
 		}
 
-		if m.Active.Fall.IsNull() && !previous.Active.Fall.IsNull() {
+		if previous.Active.Fall.IsNull() {
+			m.Active.Fall = types.Int64Null()
+		} else if m.Active.Fall.IsNull() {
 			m.Active.Fall = previous.Active.Fall
 		}
 
-		if m.Active.Rise.IsNull() && !previous.Active.Rise.IsNull() {
+		if previous.Active.Rise.IsNull() {
+			m.Active.Rise = types.Int64Null()
+		} else if m.Active.Rise.IsNull() {
 			m.Active.Rise = previous.Active.Rise
 		}
 	}
